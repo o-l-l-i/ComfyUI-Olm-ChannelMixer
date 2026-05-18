@@ -17,7 +17,7 @@ function removeInputs(node, filter) {
       } catch (error) {
         console.warn(
           `[OlmChannelMixer] Node ${node.id}: skipping input removal (graph not ready):`,
-          node.inputs[i].name
+          node.inputs[i].name,
         );
       }
     }
@@ -27,8 +27,96 @@ function removeInputs(node, filter) {
 function hideWidget(widget, extraYOffset = -4) {
   if (widget) {
     widget.hidden = true;
+    widget.type = "hidden";
     widget.computeSize = () => [0, extraYOffset];
   }
+}
+
+function getSlotAreaBottom(node) {
+  const slotHeight = LiteGraph?.NODE_SLOT_HEIGHT ?? 20;
+  let bottom = 0;
+
+  const updateFromSlot = (isInput, index) => {
+    try {
+      const pos = node.getConnectionPos(isInput, index);
+      if (Array.isArray(pos) || ArrayBuffer.isView(pos)) {
+        bottom = Math.max(bottom, pos[1] - node.pos[1] + slotHeight * 0.5);
+      }
+    } catch (error) {}
+  };
+
+  for (let i = 0; i < (node.inputs?.length ?? 0); i++) {
+    updateFromSlot(true, i);
+  }
+
+  for (let i = 0; i < (node.outputs?.length ?? 0); i++) {
+    updateFromSlot(false, i);
+  }
+
+  if (bottom <= 0) {
+    const rows = Math.max(
+      node.inputs?.length ?? 1,
+      node.outputs?.length ?? 1,
+      1,
+    );
+    bottom = (node.constructor?.slot_start_y ?? 0) + rows * slotHeight;
+  }
+
+  return bottom;
+}
+
+function getWidgetHeight(widget, nodeWidth) {
+  if (typeof widget?.computeSize !== "function") return 0;
+
+  const size = widget.computeSize([nodeWidth]);
+  return Number.isFinite(size?.[1]) ? size[1] : 0;
+}
+
+function getVisibleWidgetAreaBottom(node) {
+  const visibleWidgets = (node.widgets ?? []).filter(
+    (widget) => !widget.hidden,
+  );
+  let positionedBottom = 0;
+  let stackedHeight = 0;
+
+  for (const widget of visibleWidgets) {
+    const height = getWidgetHeight(widget, node.size?.[0] ?? 0);
+    stackedHeight += height;
+
+    for (const yKey of ["y", "last_y"]) {
+      const y = widget[yKey];
+      if (Number.isFinite(y)) {
+        positionedBottom = Math.max(positionedBottom, y + height);
+      }
+    }
+  }
+
+  if (positionedBottom > 0) {
+    return positionedBottom;
+  }
+
+  const slotBottom = getSlotAreaBottom(node);
+  return stackedHeight > 0 ? slotBottom + stackedHeight + 8 : slotBottom;
+}
+
+function getCustomLayout(node) {
+  const sliderSpacing = 40;
+  const topPadding = 42;
+  const previewGap = 25;
+  const bottomPadding = 20;
+  const slotBottom = getSlotAreaBottom(node);
+  const widgetBottom = getVisibleWidgetAreaBottom(node);
+  const startY = Math.max(slotBottom, widgetBottom) + topPadding;
+  const sliderCount = node.custom_widgets?.length ?? 3;
+  const previewY = startY + sliderCount * sliderSpacing + previewGap;
+  const availableHeight = Math.max(0, node.size[1] - previewY - bottomPadding);
+
+  return {
+    sliderSpacing,
+    startY,
+    previewY,
+    previewSize: Math.max(40, Math.min(node.size[0] * 0.95, availableHeight)),
+  };
 }
 
 function hideDefaultWidgets(node, filter) {
@@ -44,7 +132,7 @@ function initNodeProperties(node) {
   node.properties = node.properties || {};
   if (!node.properties.mixer_values) {
     node.properties.mixer_values = JSON.parse(
-      JSON.stringify(DEFAULT_MIXER_VALUES)
+      JSON.stringify(DEFAULT_MIXER_VALUES),
     );
   }
   if (!node.properties.selected_channel) {
@@ -72,7 +160,6 @@ function createPreviewUpdateFunction(node) {
     clearTimeout(debounceTimer);
     debounceTimer = setTimeout(() => {
       const mixer = node.properties.mixer_values;
-
       const matrix = [
         [mixer.Red.r, mixer.Red.g, mixer.Red.b],
         [mixer.Green.r, mixer.Green.g, mixer.Green.b],
@@ -82,14 +169,12 @@ function createPreviewUpdateFunction(node) {
         matrix: matrix,
       };
       fetch(
-        `/olm/api/channelmixer/update?key=${encodeURIComponent(
-          node.previewCacheKey
-        )}`,
+        `/olm/api/channelmixer/update?key=${encodeURIComponent(node.previewCacheKey)}`,
         {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload),
-        }
+        },
       )
         .then((res) => res.json())
         .then((data) => {
@@ -125,7 +210,7 @@ function createChannelSlider(node, inputChannel, color, onChange) {
     {
       label,
       color,
-    }
+    },
   );
 }
 
@@ -175,10 +260,9 @@ app.registerExtension({
       const node = this;
 
       hideWidget(node.getWidget("version"), -60);
-
       hideDefaultWidgets(
         node,
-        (w) => w.type === "number" || w.type === "slider"
+        (w) => w.type === "number" || w.type === "slider",
       );
 
       initNodeProperties(node);
@@ -194,7 +278,7 @@ app.registerExtension({
           node.properties.selected_channel = value;
           node.updateSlidersUI();
         },
-        { values: ["Red", "Green", "Blue"] }
+        { values: ["Red", "Green", "Blue"] },
       );
 
       const updateMixer = (output, input, val) =>
@@ -208,7 +292,7 @@ app.registerExtension({
       node.addWidget("button", "Reset", "reset", () => {
         if (confirm("Reset all channel mixer values?")) {
           node.properties.mixer_values = JSON.parse(
-            JSON.stringify(DEFAULT_MIXER_VALUES)
+            JSON.stringify(DEFAULT_MIXER_VALUES),
           );
           for (const outCh of ["Red", "Green", "Blue"]) {
             for (const inCh of ["Red", "Green", "Blue"]) {
@@ -217,7 +301,7 @@ app.registerExtension({
                 node,
                 outCh,
                 inCh,
-                node.properties.mixer_values[outCh][c]
+                node.properties.mixer_values[outCh][c],
               );
             }
           }
@@ -247,11 +331,10 @@ app.registerExtension({
       return size;
     };
 
-    nodeType.prototype.drawPreviewImage = function (ctx, previewY) {
-      const availableHeight = this.size[1] - 260;
-      const previewSize = Math.min(this.size[0] * 0.95, availableHeight);
+    nodeType.prototype.drawPreviewImage = function (ctx, layout) {
+      const previewSize = layout.previewSize;
       const previewCenterX = this.size[0] / 2.0;
-      const y = previewY;
+      const y = layout.previewY;
 
       if (this._previewImage && this._previewImage.complete) {
         const img = this._previewImage;
@@ -288,12 +371,12 @@ app.registerExtension({
         ctx.fillText(
           "Run the graph once to generate preview.",
           previewCenterX,
-          y + previewSize / 2 - 10
+          y + previewSize / 2 - 10,
         );
         ctx.fillText(
           "Note: requires output connection to function.",
           previewCenterX,
-          y + previewSize / 2 + 10
+          y + previewSize / 2 + 10,
         );
         ctx.restore();
       }
@@ -304,26 +387,19 @@ app.registerExtension({
       if (this.flags.collapsed) return;
 
       ctx.save();
-      const widgetHeight = this.widgets
-        .filter((w) => !w.hidden && typeof w.computeSize === "function")
-        .reduce((acc, w) => acc + w.computeSize([this.size[0]])[1], 0);
-
-      const startY = widgetHeight + 50;
-      const sliderSpacing = 40;
+      const layout = getCustomLayout(this);
 
       [this.sliderR, this.sliderG, this.sliderB].forEach((slider, i) => {
         slider.width = this.size[0] * 0.85;
         slider.x = this.size[0] / 2.0 - slider.width / 2.0;
-        slider.y = startY + i * sliderSpacing;
+        slider.y = layout.startY + i * layout.sliderSpacing;
         ctx.save();
         ctx.translate(slider.x, slider.y);
         slider.draw(ctx);
         ctx.restore();
       });
 
-      const previewY = startY + 3 * sliderSpacing + 75;
-      this.drawPreviewImage(ctx, previewY);
-
+      this.drawPreviewImage(ctx, layout);
       ctx.restore();
     };
 
@@ -354,7 +430,7 @@ app.registerExtension({
           this,
           event,
           localPos,
-          graphCanvas
+          graphCanvas,
         );
         if (wasHandled) return true;
         return dispatch("onMouseDown", event, localPos);
@@ -365,7 +441,7 @@ app.registerExtension({
           this,
           event,
           localPos,
-          graphCanvas
+          graphCanvas,
         );
         if (wasHandled) return true;
         return dispatch("onMouseMove", event, localPos);
@@ -376,7 +452,7 @@ app.registerExtension({
           this,
           event,
           localPos,
-          graphCanvas
+          graphCanvas,
         );
         if (wasHandled) return true;
         return dispatch("onMouseUp", event, localPos);
@@ -387,7 +463,7 @@ app.registerExtension({
           this,
           event,
           localPos,
-          graphCanvas
+          graphCanvas,
         );
         if (wasHandled) return true;
 
@@ -436,7 +512,7 @@ app.registerExtension({
         (input) =>
           input.type === "FLOAT" ||
           input.type === "STRING" ||
-          input.type === "BOOLEAN"
+          input.type === "BOOLEAN",
       );
 
       this.forceUpdate();
@@ -450,7 +526,7 @@ app.registerExtension({
         (input) =>
           input.type === "FLOAT" ||
           input.type === "STRING" ||
-          input.type === "BOOLEAN"
+          input.type === "BOOLEAN",
       );
     };
 
@@ -473,7 +549,7 @@ app.registerExtension({
       } else {
         console.warn(
           `[OlmChannelMixer] Node ${this.id}: Invalid cache key in onExecuted:`,
-          key
+          key,
         );
       }
     };
